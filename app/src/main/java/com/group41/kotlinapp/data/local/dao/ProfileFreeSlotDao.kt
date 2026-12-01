@@ -7,10 +7,7 @@ import androidx.room.Upsert
 import com.group41.kotlinapp.data.local.entity.ProfileFreeSlotEntity
 
 /**
- * DAO de Room para consultar y actualizar atómicamente las ventanas libres de ProfileActivity.
- *
- * `@Transaction` garantiza que borrar las franjas previas de una fecha e insertar las nuevas ocurra
- * en una única transacción SQLite: si ocurre un fallo a mitad, no quedan datos corruptos ni vacíos.
+ * DAO for reading and replacing cached free-time slots belonging to ProfileActivity.
  */
 @Dao
 interface ProfileFreeSlotDao {
