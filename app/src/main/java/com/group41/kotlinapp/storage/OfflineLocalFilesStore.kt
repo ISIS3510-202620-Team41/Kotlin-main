@@ -1,20 +1,34 @@
 package com.group41.kotlinapp.storage
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import com.group41.kotlinapp.network.FreeSlotDto
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Persists structured JSON snapshots in app-private storage (context.filesDir).
  *
  * Stored inside filesDir rather than cacheDir so Android does not evict user schedule
- * backups or in-progress creation drafts while the device is offline.
+ * backups or in-progress creation drafts while the device is offline. Manual exports from
+ * ProfileActivity can also write a readable copy into public Downloads.
  */
-class OfflineLocalFilesStore(private val rootDir: File) {
+class OfflineLocalFilesStore(
+    private val rootDir: File,
+    private val appContext: Context? = null
+) {
 
-    constructor(context: Context) : this(File(context.applicationContext.filesDir, DIR_NAME))
+    constructor(context: Context) : this(
+        rootDir = File(context.applicationContext.filesDir, DIR_NAME),
+        appContext = context.applicationContext
+    )
 
     data class ScheduleFileSnapshot(
         val userId: String,
@@ -112,6 +126,72 @@ class OfflineLocalFilesStore(private val rootDir: File) {
                 savedAtMillis = json.optLong("savedAtMillis", 0L)
             )
         }.getOrNull()
+    }
+
+    fun exportProfileScheduleToDownloads(snapshot: ScheduleFileSnapshot): String? {
+        val ctx = appContext ?: return null
+        val safeDate = snapshot.date.ifBlank { "sin_fecha" }.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val timeTag = SimpleDateFormat("HHmmss", Locale.US).format(Date(snapshot.savedAtMillis))
+        val fileName = "horario_llamalla_${safeDate}_${timeTag}.txt"
+        val contentText = buildReadableSummary(snapshot)
+
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = ctx.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                try {
+                    resolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(contentText.toByteArray(Charsets.UTF_8))
+                    } ?: run {
+                        resolver.delete(uri, null, null)
+                        return null
+                    }
+                    val readyValues = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, readyValues, null, null)
+                    fileName
+                } catch (ex: Exception) {
+                    resolver.delete(uri, null, null)
+                    throw ex
+                }
+            } else {
+                val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
+                dir.mkdirs()
+                File(dir, fileName).writeText(contentText, Charsets.UTF_8)
+                fileName
+            }
+        }.getOrNull()
+    }
+
+    private fun buildReadableSummary(snapshot: ScheduleFileSnapshot): String = buildString {
+        val savedAtText = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault())
+            .format(Date(snapshot.savedAtMillis))
+        appendLine("Llamalla - Resumen de horario offline")
+        appendLine("======================================")
+        appendLine("Usuario: ${snapshot.userName ?: snapshot.userId}")
+        if (!snapshot.userBio.isNullOrBlank()) {
+            appendLine("Bio: ${snapshot.userBio}")
+        }
+        appendLine("Fecha: ${snapshot.date}")
+        appendLine("Exportado: $savedAtText")
+        appendLine()
+        appendLine("Ventanas libres (${snapshot.slots.size}):")
+        if (snapshot.slots.isEmpty()) {
+            appendLine("- Sin ventanas libres registradas")
+        } else {
+            snapshot.slots.forEach { slot ->
+                val startHhmm = if (slot.start.length >= 16) slot.start.substring(11, 16) else slot.start
+                val endHhmm = if (slot.end.length >= 16) slot.end.substring(11, 16) else slot.end
+                appendLine("- $startHhmm - $endHhmm")
+            }
+        }
     }
 
     private fun profileScheduleFile(userId: String): File {

@@ -193,25 +193,32 @@ class ProfileOfflineRepository(
         updatedUser
     }
 
+    data class ExportedSummaryResult(
+        val internalFile: File,
+        val downloadsFileName: String?
+    )
+
     /**
-     * Explicitly writes the current profile + free schedule summary to an offline local file in filesDir.
+     * Explicitly writes the current profile + free schedule summary to an offline local file
+     * in filesDir and a readable copy in public Downloads.
      */
     suspend fun exportLocalSummaryFile(
         user: UserDto,
         date: String,
         slots: List<FreeSlotDto>
-    ): File = withContext(Dispatchers.IO) {
+    ): ExportedSummaryResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        localFiles.writeProfileSchedule(
-            OfflineLocalFilesStore.ScheduleFileSnapshot(
-                userId = user.id,
-                userName = user.name,
-                userBio = user.bio,
-                date = date,
-                slots = slots,
-                savedAtMillis = now
-            )
+        val snapshot = OfflineLocalFilesStore.ScheduleFileSnapshot(
+            userId = user.id,
+            userName = user.name,
+            userBio = user.bio,
+            date = date,
+            slots = slots,
+            savedAtMillis = now
         )
+        val internalFile = localFiles.writeProfileSchedule(snapshot)
+        val downloadsName = localFiles.exportProfileScheduleToDownloads(snapshot)
+        ExportedSummaryResult(internalFile = internalFile, downloadsFileName = downloadsName)
     }
 
     suspend fun clearUserOfflineState(userId: String) = withContext(Dispatchers.IO) {
