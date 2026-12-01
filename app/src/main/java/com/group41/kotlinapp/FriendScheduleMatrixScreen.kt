@@ -1,28 +1,28 @@
 package com.group41.kotlinapp
 
-import android.content.Context
-import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -32,17 +32,21 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,16 +57,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.group41.kotlinapp.connectivity.ConnectivityObserver
 import com.group41.kotlinapp.model.FriendAvailabilityItem
 import com.group41.kotlinapp.model.SharedGap
-import com.group41.kotlinapp.model.TimeInterval
+import com.group41.kotlinapp.network.FriendRequestDto
 import com.group41.kotlinapp.ui.theme.LlamallaBlack
 import com.group41.kotlinapp.ui.theme.LlamallaBlue
 import com.group41.kotlinapp.ui.theme.LlamallaRose
-import com.group41.kotlinapp.viewmodel.FriendScheduleUiState
 import com.group41.kotlinapp.viewmodel.FriendScheduleViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,10 +75,37 @@ import java.util.Locale
 fun FriendScheduleMatrixScreen(
     viewModel: FriendScheduleViewModel,
     onBackClick: () -> Unit,
-    onCreatePlanClick: (SharedGap) -> Unit
+    onCreatePlanClick: (SharedGap, String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    var showAddFriendDialog by remember { mutableStateOf(false) }
+
+    val connectivityObserver = remember(context) { ConnectivityObserver(context) }
+    LaunchedEffect(connectivityObserver) {
+        connectivityObserver.isOnline.collect { online ->
+            viewModel.onConnectivityChanged(online)
+        }
+    }
+
+    LaunchedEffect(state.friendActionMessage) {
+        state.friendActionMessage?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearFriendActionMessage()
+        }
+    }
+
+    if (showAddFriendDialog) {
+        AddFriendRequestDialog(
+            isOffline = state.isOffline,
+            isBusy = state.friendActionBusy,
+            onDismiss = { showAddFriendDialog = false },
+            onSend = { email ->
+                viewModel.sendFriendRequest(email)
+                showAddFriendDialog = false
+            }
+        )
+    }
 
     // Micro-optimización: derivedStateOf para filtrar huecos evitando recomposiciones innecesarias
     val filteredGaps by remember(state.matrixResult, state.filterMinMinutes) {
@@ -150,6 +182,12 @@ fun FriendScheduleMatrixScreen(
             if (state.isOffline) {
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
+                    val syncSuffix = if (state.lastSyncedMillis > 0L) {
+                        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                        " (guardado a las ${fmt.format(Date(state.lastSyncedMillis))})"
+                    } else {
+                        ""
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -157,7 +195,7 @@ fun FriendScheduleMatrixScreen(
                             .padding(12.dp)
                     ) {
                         Text(
-                            text = "Modo sin conexión: mostrando horarios cacheados localmente y recalculando huecos en tu dispositivo.",
+                            text = "Modo sin conexión: mostrando horarios locales$syncSuffix y recalculando huecos en tu dispositivo.",
                             fontSize = 12.sp,
                             color = Color(0xFF856404),
                             lineHeight = 16.sp
@@ -186,13 +224,17 @@ fun FriendScheduleMatrixScreen(
                 }
             }
 
-            // 3. Barra horizontal de selección de amigos
+            // 3. Barra horizontal de selección de amigos + Agregar amigo / Pendientes
             item {
                 FriendSelectionBar(
                     friends = state.friends,
+                    pendingRequests = state.pendingRequests,
+                    isOffline = state.isOffline,
                     onToggleFriend = { viewModel.toggleFriendSelection(it) },
                     onSelectAll = { viewModel.selectAllFriends(true) },
-                    onDeselectAll = { viewModel.selectAllFriends(false) }
+                    onDeselectAll = { viewModel.selectAllFriends(false) },
+                    onAddFriendClick = { showAddFriendDialog = true },
+                    onRespondRequest = { id, accept -> viewModel.respondFriendRequest(id, accept) }
                 )
             }
 
@@ -277,7 +319,7 @@ fun FriendScheduleMatrixScreen(
                         gap = gap,
                         onCreatePlan = {
                             viewModel.onPlanFromGapClicked(gap)
-                            onCreatePlanClick(gap)
+                            onCreatePlanClick(gap, state.selectedDate)
                         }
                     )
                 }
@@ -423,9 +465,13 @@ fun ConcurrencyMetricBadge(
 @Composable
 fun FriendSelectionBar(
     friends: List<FriendAvailabilityItem>,
+    pendingRequests: List<FriendRequestDto>,
+    isOffline: Boolean,
     onToggleFriend: (String) -> Unit,
     onSelectAll: () -> Unit,
-    onDeselectAll: () -> Unit
+    onDeselectAll: () -> Unit,
+    onAddFriendClick: () -> Unit,
+    onRespondRequest: (String, Boolean) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -438,7 +484,17 @@ fun FriendSelectionBar(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "+ Agregar",
+                    fontSize = 12.sp,
+                    color = if (isOffline) Color.Gray else LlamallaRose,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onAddFriendClick() }
+                )
                 Text(
                     text = "Todos",
                     fontSize = 12.sp,
@@ -456,9 +512,56 @@ fun FriendSelectionBar(
             }
         }
 
+        if (pendingRequests.isNotEmpty() && !isOffline) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                pendingRequests.forEach { req ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF0F7FF)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Solicitud de ${req.user.name}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = req.user.email,
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = { onRespondRequest(req.id, false) }) {
+                                    Text("Rechazar", fontSize = 11.sp, color = Color.Gray)
+                                }
+                                Button(
+                                    onClick = { onRespondRequest(req.id, true) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LlamallaBlue,
+                                        contentColor = LlamallaBlack
+                                    )
+                                ) {
+                                    Text("Aceptar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (friends.isEmpty()) {
             Text(
-                text = "No tienes amigos registrados en la aplicación.",
+                text = "No tienes amigos registrados aún. Toca \"+ Agregar\" para invitar por correo.",
                 fontSize = 12.sp,
                 color = Color.Gray
             )
@@ -681,13 +784,14 @@ fun VisualTimelineMatrix(
                         maxLines = 1
                     )
                     // Barra de tiempo de 08:00 (480m) a 20:00 (1200m) = 720 minutos totales
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .height(14.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(Color(0xFFEEEEEE))
                     ) {
+                        val barWidthDp = maxWidth
                         friend.freeIntervals.forEach { interval ->
                             val startNorm = ((interval.startMinutes - 480).coerceAtLeast(0) / 720f).coerceIn(0f, 1f)
                             val endNorm = ((interval.endMinutes - 480).coerceAtMost(720) / 720f).coerceIn(0f, 1f)
@@ -696,10 +800,53 @@ fun VisualTimelineMatrix(
                             if (widthNorm > 0f) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(endNorm)
-                                        .padding(start = (startNorm * 200).dp) // approximate visual scale
+                                        .offset(x = barWidthDp * startNorm)
+                                        .width(barWidthDp * widthNorm)
                                         .height(14.dp)
-                                        .background(LlamallaBlue.copy(alpha = 0.8f))
+                                        .background(LlamallaBlue.copy(alpha = 0.85f))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (fullGaps.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Cruce",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF2E7D32),
+                        modifier = Modifier.width(50.dp),
+                        maxLines = 1
+                    )
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFE8F5E9))
+                    ) {
+                        val barWidthDp = maxWidth
+                        fullGaps.forEach { gap ->
+                            val startNorm = ((gap.interval.startMinutes - 480).coerceAtLeast(0) / 720f).coerceIn(0f, 1f)
+                            val endNorm = ((gap.interval.endMinutes - 480).coerceAtMost(720) / 720f).coerceIn(0f, 1f)
+                            val widthNorm = (endNorm - startNorm).coerceAtLeast(0f)
+
+                            if (widthNorm > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = barWidthDp * startNorm)
+                                        .width(barWidthDp * widthNorm)
+                                        .height(14.dp)
+                                        .background(Color(0xFF4CAF50))
                                 )
                             }
                         }
@@ -708,4 +855,61 @@ fun VisualTimelineMatrix(
             }
         }
     }
+}
+
+@Composable
+private fun AddFriendRequestDialog(
+    isOffline: Boolean,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSend: (String) -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Agregar amigo", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isOffline) {
+                    Text(
+                        text = "Sin conexión: conéctate a internet para enviar solicitudes de amistad.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF856404)
+                    )
+                } else {
+                    Text(
+                        text = "Ingresa el correo de tu amigo para cruzar sus horarios libres.",
+                        fontSize = 13.sp,
+                        color = Color.Gray
+                    )
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Correo electrónico") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (!isOffline) {
+                Button(
+                    enabled = !isBusy && email.isNotBlank(),
+                    onClick = { onSend(email) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LlamallaBlue,
+                        contentColor = LlamallaBlack
+                    )
+                ) {
+                    Text("Enviar")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
 }

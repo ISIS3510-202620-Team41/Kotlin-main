@@ -22,10 +22,13 @@ class FriendScheduleMatrixActivity : ComponentActivity() {
                 FriendScheduleMatrixScreen(
                     viewModel = viewModel,
                     onBackClick = { finish() },
-                    onCreatePlanClick = { gap ->
+                    onCreatePlanClick = { gap, selectedDate ->
                         val intent = Intent(this, CreateActivityStep1Activity::class.java).apply {
                             putExtra("EXTRA_START_TIME", gap.interval.formattedRange())
                             putExtra("EXTRA_SUGGESTED_DURATION", gap.durationMinutes)
+                            putExtra(CreateActivityStep1Activity.EXTRA_SUGGESTED_DATE, selectedDate)
+                            putExtra(CreateActivityStep1Activity.EXTRA_SUGGESTED_START_MINUTES, gap.interval.startMinutes)
+                            putExtra(CreateActivityStep1Activity.EXTRA_SUGGESTED_END_MINUTES, gap.interval.endMinutes)
                         }
                         startActivity(intent)
                     }

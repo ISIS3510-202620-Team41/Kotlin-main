@@ -27,15 +27,24 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.group41.kotlinapp.analytics.Analytics
+import com.group41.kotlinapp.cache.ProfileSlotSparseCache
+import com.group41.kotlinapp.connectivity.ConnectivityObserver
+import com.group41.kotlinapp.network.ApiClient
 import com.group41.kotlinapp.network.FreeSlotDto
 import com.group41.kotlinapp.network.UserDto
+import com.group41.kotlinapp.repository.ProfileOfflineRepository
 import com.group41.kotlinapp.viewmodel.ProfileUiState
 import com.group41.kotlinapp.viewmodel.ProfileViewModel
 import com.group41.kotlinapp.viewmodel.ScheduleEvent
 import com.group41.kotlinapp.viewmodel.ScheduleUiState
 import com.group41.kotlinapp.viewmodel.ScheduleViewModel
 import com.group41.kotlinapp.storage.ProfileCache
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class ProfileActivity : AppCompatActivity() {
 
@@ -46,8 +55,19 @@ class ProfileActivity : AppCompatActivity() {
     private var shownUser: UserDto? = null
 
     private lateinit var logoutButton: View
+    private lateinit var offlineBanner: TextView
 
     private val scheduleViewModel: ScheduleViewModel by viewModels()
+    private val slotSparseCache = ProfileSlotSparseCache()
+    private val offlineRepository by lazy {
+        ProfileOfflineRepository(
+            slotDao = (application as App).database.profileFreeSlotDao(),
+            localFiles = com.group41.kotlinapp.storage.OfflineLocalFilesStore(this),
+            offlinePrefs = com.group41.kotlinapp.storage.Sprint3OfflinePreferences(this),
+            slotCache = slotSparseCache
+        )
+    }
+    private var latestDisplayedSlots: List<FreeSlotDto> = emptyList()
 
     private lateinit var googleCard: View
 
@@ -144,6 +164,11 @@ class ProfileActivity : AppCompatActivity() {
         googleCard = findViewById(R.id.card_google_calendar)
         googleCard.setOnClickListener { onGoogleCardClicked() }
 
+        offlineBanner = findViewById(R.id.tv_profile_offline_banner)
+        findViewById<View>(R.id.btn_save_schedule_file).setOnClickListener {
+            saveOfflineScheduleSummaryFile()
+        }
+
         // Antes de pedirle nada al servidor se pone el perfil que quedo guardado en el
         // telefono. Es lo que permite que esta pantalla sirva sin internet: se ve el
         // nombre y la descripcion de inmediato, y si hay red el servidor los actualiza
@@ -154,11 +179,17 @@ class ProfileActivity : AppCompatActivity() {
         shownUser = viewModel.state.value.user
         showUser(shownUser)
 
+        val connectivityObserver = ConnectivityObserver(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.state.collect(::render) }
                 launch { scheduleViewModel.state.collect(::renderSchedule) }
                 launch { scheduleViewModel.events.collect(::onScheduleEvent) }
+                launch {
+                    connectivityObserver.isOnline.collect { online ->
+                        refreshOfflineScheduleSnapshot(online)
+                    }
+                }
             }
         }
 
@@ -189,7 +220,13 @@ class ProfileActivity : AppCompatActivity() {
             state.loggedOut -> {
                 // La copia local se borra al cerrar sesion. Si no, el siguiente usuario
                 // que entrara en este telefono veria por un instante el nombre del anterior.
+                val exitingId = ApiClient.tokens.userId ?: shownUser?.id
                 ProfileCache.clear(this)
+                if (!exitingId.isNullOrBlank()) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        offlineRepository.clearUserOfflineState(exitingId)
+                    }
+                }
                 openLogin()
                 return
             }
@@ -325,6 +362,8 @@ class ProfileActivity : AppCompatActivity() {
     }
 
     private fun showFreeSlots(slots: List<FreeSlotDto>) {
+        latestDisplayedSlots = slots
+        slotSparseCache.replaceAll(slots)
         val count = slots.size
         findViewById<TextView>(R.id.tv_badge_free).text =
             "●  $count ${if (count == 1) "ventana libre" else "ventanas libres"}"
@@ -335,6 +374,62 @@ class ProfileActivity : AppCompatActivity() {
 
         val minutes = slots.sumOf { minutesOfDay(it.end) - minutesOfDay(it.start) }
         findViewById<TextView>(R.id.tv_free_windows_minutes).text = "$minutes min"
+    }
+
+    private fun refreshOfflineScheduleSnapshot(online: Boolean) {
+        val userId = ApiClient.tokens.userId ?: shownUser?.id
+        if (userId.isNullOrBlank()) {
+            offlineBanner.visibility = if (online) View.GONE else View.VISIBLE
+            return
+        }
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        lifecycleScope.launch {
+            val result = offlineRepository.loadFreeSlotsWithNestedIo(
+                userId = userId,
+                date = today,
+                online = online,
+                userSnapshot = viewModel.state.value.user ?: shownUser
+            )
+            withContext(Dispatchers.Main) {
+                if (result.slots.isNotEmpty()) {
+                    showFreeSlots(result.slots)
+                }
+                if (!online) {
+                    val syncTime = if (result.lastSyncedMillis > 0L) {
+                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(result.lastSyncedMillis))
+                    } else {
+                        "local"
+                    }
+                    offlineBanner.text =
+                        "Modo offline en Perfil: mostrando perfil y ventanas libres locales ($syncTime)."
+                    offlineBanner.visibility = View.VISIBLE
+                } else {
+                    offlineBanner.visibility = View.GONE
+                    if (scheduleViewModel.state.value.googleConnected) {
+                        scheduleViewModel.loadFreeSlots(force = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun saveOfflineScheduleSummaryFile() {
+        val user = viewModel.state.value.user ?: shownUser ?: ProfileCache.load(this)
+        if (user == null) {
+            toast("Carga un perfil primero")
+            return
+        }
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        lifecycleScope.launch {
+            val savedFile = offlineRepository.exportLocalSummaryFile(
+                user = user,
+                date = today,
+                slots = latestDisplayedSlots
+            )
+            withContext(Dispatchers.Main) {
+                toast("Resumen guardado en ${savedFile.name}")
+            }
+        }
     }
 
     /**

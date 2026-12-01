@@ -36,7 +36,7 @@ class EnrollmentPersistenceTest {
     private val join = JoinPayload("activity", "recommendation", 45)
 
     private fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
         .build()
 
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {

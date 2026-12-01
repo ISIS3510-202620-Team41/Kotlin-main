@@ -7,6 +7,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.group41.kotlinapp.data.local.entity.ProfileFreeSlotEntity
 import com.group41.kotlinapp.data.local.entity.SearchHistoryEntity
 import com.group41.kotlinapp.data.local.entity.SyncLogEntity
 import com.group41.kotlinapp.data.local.entity.SyncOutcome
@@ -76,7 +77,7 @@ class MigrationTest {
         // 2. Open the database with Room and run the registered migrations.
         val database = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
-                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
             )
             .build()
 
@@ -117,7 +118,7 @@ class MigrationTest {
 
         val database = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
-                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
             )
             .build()
 
@@ -167,6 +168,22 @@ class MigrationTest {
                 val historial = database.syncLogDao().historyFor("JOIN_ACTIVITY:u1:act-9")
                 assertEquals(1, historial.size)
                 assertEquals(SyncOutcome.RETRY, historial.first().outcome)
+
+                database.profileFreeSlotDao().replaceForDate(
+                    userId = "u1",
+                    date = "2026-11-28",
+                    slots = listOf(
+                        ProfileFreeSlotEntity(
+                            userId = "u1",
+                            date = "2026-11-28",
+                            slotIndex = 0,
+                            startIso = "2026-11-28T10:00:00-05:00",
+                            endIso = "2026-11-28T12:00:00-05:00",
+                            updatedAt = 1700000003000
+                        )
+                    )
+                )
+                assertEquals(1, database.profileFreeSlotDao().getSlotsForDate("u1", "2026-11-28").size)
             }
         } finally {
             database.close()

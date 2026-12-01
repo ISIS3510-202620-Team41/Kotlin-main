@@ -13,12 +13,35 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
+import com.group41.kotlinapp.cache.CategoryCardMetadata
+import com.group41.kotlinapp.cache.CategoryCardSparseCache
+import com.group41.kotlinapp.connectivity.ConnectivityObserver
+import com.group41.kotlinapp.storage.OfflineLocalFilesStore
+import com.group41.kotlinapp.storage.Sprint3OfflinePreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/**
+ * Activity managing Step 2 of the Activity Creation process (Category Selection).
+ *
+ * Protected against eventual connectivity: monitors network state reactively, caches
+ * category card metadata in a primitive-Int SparseArrayCompat, and persists category drafts
+ * concurrently across SharedPreferences and private local files in filesDir.
+ */
 class CreateActivityStep2Activity : AppCompatActivity() {
 
     private var selectedCategory: String? = null
     private var selectedCardId: Int? = null
+    private val categorySparseCache = CategoryCardSparseCache()
+    private val offlinePrefs by lazy { Sprint3OfflinePreferences(this) }
+    private val offlineFiles by lazy { OfflineLocalFilesStore(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +77,78 @@ class CreateActivityStep2Activity : AppCompatActivity() {
 
         setupCategoryCards()
         setupNavigationButtons()
+        observeConnectivity()
+
+        if (selectedCategory == null && selectedCardId == null) {
+            restoreDraftFromLocalStorage()
+        }
+    }
+
+    private fun observeConnectivity() {
+        val banner = findViewById<TextView>(R.id.tv_step2_offline_banner)
+        val connectivityObserver = ConnectivityObserver(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                connectivityObserver.isOnline.collect { online ->
+                    banner.visibility = if (online) View.GONE else View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun restoreDraftFromLocalStorage() {
+        val currentTitle = intent.getStringExtra(CreateActivityStep1Activity.EXTRA_TITLE)?.trim()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val restored = coroutineScope {
+                val fileDraftJob = async(Dispatchers.IO) { offlineFiles.readStep2Draft() }
+                val prefCategoryJob = async(Dispatchers.IO) {
+                    offlinePrefs.getStep2Category() to offlinePrefs.getStep2CardId()
+                }
+                val fileDraft = fileDraftJob.await()
+                val (prefCat, prefCardId) = prefCategoryJob.await()
+                when {
+                    fileDraft != null && !currentTitle.isNullOrBlank() && fileDraft.title == currentTitle ->
+                        fileDraft.category to fileDraft.cardId
+                    currentTitle.isNullOrBlank() && fileDraft != null ->
+                        fileDraft.category to fileDraft.cardId
+                    currentTitle.isNullOrBlank() && !prefCat.isNullOrBlank() && prefCardId != -1 ->
+                        prefCat to prefCardId
+                    else -> null
+                }
+            }
+            if (restored != null) {
+                withContext(Dispatchers.Main) {
+                    if (selectedCategory == null && selectedCardId == null) {
+                        selectedCategory = restored.first
+                        selectedCardId = restored.second
+                        refreshSelectionVisuals()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistDraftSelection(category: String, cardId: Int) {
+        val title = intent.getStringExtra(CreateActivityStep1Activity.EXTRA_TITLE)
+        lifecycleScope.launch(Dispatchers.IO) {
+            coroutineScope {
+                val prefsJob = launch(Dispatchers.IO) {
+                    offlinePrefs.saveStep2CategorySelection(category, cardId)
+                }
+                val fileJob = launch(Dispatchers.IO) {
+                    offlineFiles.writeStep2Draft(
+                        OfflineLocalFilesStore.Step2DraftFile(
+                            category = category,
+                            cardId = cardId,
+                            title = title,
+                            savedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+                prefsJob.join()
+                fileJob.join()
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -62,48 +157,64 @@ class CreateActivityStep2Activity : AppCompatActivity() {
         selectedCardId?.let { outState.putInt(KEY_SAVED_CARD_ID, it) }
     }
 
-    private fun setupCategoryCards() {
-        // Map card IDs to layouts and canonical backend category values
-        val categoryCards = listOf(
-            Triple(R.id.card_comida, findViewById<LinearLayout>(R.id.card_comida), "ENTRETENIMIENTO"),
-            Triple(R.id.card_juego, findViewById<LinearLayout>(R.id.card_juego), "ENTRETENIMIENTO"),
-            Triple(R.id.card_musica, findViewById<LinearLayout>(R.id.card_musica), "ENTRETENIMIENTO"),
-            Triple(R.id.card_estudio, findViewById<LinearLayout>(R.id.card_estudio), "ESTUDIO"),
-            Triple(R.id.card_manualidades, findViewById<LinearLayout>(R.id.card_manualidades), "CULTURA"),
-            Triple(R.id.card_deporte, findViewById<LinearLayout>(R.id.card_deporte), "DEPORTES"),
-            Triple(R.id.card_cultural, findViewById<LinearLayout>(R.id.card_cultural), "CULTURA"),
-            Triple(R.id.card_descanso, findViewById<LinearLayout>(R.id.card_descanso), "ENTRETENIMIENTO")
-        )
+    private lateinit var cardViews: List<Pair<Int, LinearLayout>>
 
-        // Fallback: if selectedCardId wasn't restored, find the first matching category
-        if (selectedCategory != null && selectedCardId == null) {
-            selectedCardId = categoryCards.firstOrNull { it.third == selectedCategory }?.first
+    private fun setupCategoryCards() {
+        // Populate SparseArrayCompat keyed by primitive Int view ID (avoids Integer autoboxing)
+        val definitions = listOf(
+            CategoryCardMetadata(R.id.card_comida, "ENTRETENIMIENTO", "Comida"),
+            CategoryCardMetadata(R.id.card_juego, "ENTRETENIMIENTO", "Juego"),
+            CategoryCardMetadata(R.id.card_musica, "ENTRETENIMIENTO", "Música"),
+            CategoryCardMetadata(R.id.card_estudio, "ESTUDIO", "Estudio"),
+            CategoryCardMetadata(R.id.card_manualidades, "CULTURA", "Manualidades"),
+            CategoryCardMetadata(R.id.card_deporte, "DEPORTES", "Deporte"),
+            CategoryCardMetadata(R.id.card_cultural, "CULTURA", "Cultural"),
+            CategoryCardMetadata(R.id.card_descanso, "ENTRETENIMIENTO", "Descanso")
+        )
+        definitions.forEach { categorySparseCache.put(it.viewId, it) }
+
+        cardViews = definitions.map { meta ->
+            meta.viewId to findViewById<LinearLayout>(meta.viewId)
         }
 
-        fun updateCardVisuals() {
-            categoryCards.forEach { (id, card, categoryValue) ->
-                val textView = card.getChildAt(1) as? TextView
-                val isSelected = if (selectedCardId != null) id == selectedCardId else categoryValue == selectedCategory
-
-                if (isSelected) {
-                    card.setBackgroundResource(R.drawable.bg_card_selected)
-                    textView?.setTextColor(ContextCompat.getColor(this, R.color.white))
-                } else {
-                    card.setBackgroundResource(R.drawable.bg_card_white)
-                    textView?.setTextColor(ContextCompat.getColor(this, R.color.black))
-                }
-            }
+        // Fallback: if selectedCardId wasn't restored, look up first matching category via SparseArrayCompat
+        val currentCategory = selectedCategory
+        if (currentCategory != null && selectedCardId == null) {
+            selectedCardId = categorySparseCache.findFirstViewIdForCategory(currentCategory)
         }
 
         if (selectedCategory != null || selectedCardId != null) {
-            updateCardVisuals()
+            refreshSelectionVisuals()
         }
 
-        categoryCards.forEach { (id, cardLayout, categoryValue) ->
+        cardViews.forEach { (id, cardLayout) ->
             cardLayout.setOnClickListener {
-                selectedCategory = categoryValue
-                selectedCardId = id
-                updateCardVisuals()
+                val metadata = categorySparseCache.get(id) ?: return@setOnClickListener
+                selectedCategory = metadata.canonicalCategory
+                selectedCardId = metadata.viewId
+                refreshSelectionVisuals()
+                persistDraftSelection(metadata.canonicalCategory, metadata.viewId)
+            }
+        }
+    }
+
+    private fun refreshSelectionVisuals() {
+        if (!::cardViews.isInitialized) return
+        cardViews.forEach { (id, card) ->
+            val textView = card.getChildAt(1) as? TextView
+            val metadata = categorySparseCache.get(id)
+            val isSelected = if (selectedCardId != null) {
+                id == selectedCardId
+            } else {
+                metadata?.canonicalCategory == selectedCategory
+            }
+
+            if (isSelected) {
+                card.setBackgroundResource(R.drawable.bg_card_selected)
+                textView?.setTextColor(ContextCompat.getColor(this, R.color.white))
+            } else {
+                card.setBackgroundResource(R.drawable.bg_card_white)
+                textView?.setTextColor(ContextCompat.getColor(this, R.color.black))
             }
         }
     }

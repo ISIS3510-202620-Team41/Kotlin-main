@@ -7,6 +7,8 @@ import com.group41.kotlinapp.data.local.entity.UserEnrollmentEntity
 import com.group41.kotlinapp.data.local.dao.ActivityDao
 import com.group41.kotlinapp.data.local.dao.DealDao
 import com.group41.kotlinapp.data.local.entity.DealEntity
+import com.group41.kotlinapp.data.local.dao.ProfileFreeSlotDao
+import com.group41.kotlinapp.data.local.entity.ProfileFreeSlotEntity
 import com.group41.kotlinapp.data.local.dao.SearchHistoryDao
 import com.group41.kotlinapp.data.local.dao.SyncLogDao
 import com.group41.kotlinapp.data.local.entity.SearchHistoryEntity
@@ -29,7 +31,8 @@ import com.group41.kotlinapp.data.local.entity.PendingActionEntity
         UserEnrollmentEntity::class,
         SearchHistoryEntity::class,
         SyncLogEntity::class,
-        DealEntity::class
+        DealEntity::class,
+        ProfileFreeSlotEntity::class
     ],
     // La version sube cada vez que cambia la forma de alguna tabla, y por cada salto tiene
     // que existir una migracion en Migrations.kt, o la app se cerrara al abrirse en un
@@ -41,7 +44,10 @@ import com.group41.kotlinapp.data.local.entity.PendingActionEntity
     //
     // Pasa a 6 porque se agrego `deals`, el catalogo de cupones comerciales que la
     // pantalla de CampusDeals necesita tener guardado para funcionar sin conexion.
-    version = 6,
+    //
+    // Pasa a 7 porque se agrego `profile_free_slots`, persistencia relacional de ventanas
+    // libres por usuario y fecha para ProfileActivity en modo offline.
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -88,4 +94,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     /** Expone las consultas del catalogo de cupones comerciales. */
     abstract fun dealDao(): DealDao
+
+    /** Expone las consultas de ventanas libres cacheadas para ProfileActivity. */
+    abstract fun profileFreeSlotDao(): ProfileFreeSlotDao
 }
