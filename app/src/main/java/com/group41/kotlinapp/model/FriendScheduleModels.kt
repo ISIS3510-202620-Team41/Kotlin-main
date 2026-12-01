@@ -166,34 +166,35 @@ object ScheduleConcurrencyEngine {
         }
 
         // Paso 2: Intersección concurrente n-way
-        val calculationTime = measureTimeMillis {
-            // Ejecutamos cálculo de solape completo y parcial
-        }
-
         val allNames = selectedParticipants.map { it.user.name }
-        val fullOverlaps = findNWayIntersection(selectedParticipants.map { it.freeIntervals })
-            .filter { it.durationMinutes >= 15 } // Filtramos huecos útiles (>= 15 minutos)
-            .map {
-                SharedGap(
-                    interval = it,
-                    participantNames = allNames,
-                    totalParticipants = selectedParticipants.size,
-                    isFullOverlap = true
-                )
-            }
+        lateinit var fullOverlaps: List<SharedGap>
+        lateinit var partialOverlaps: List<SharedGap>
 
-        // Si son 3 o más personas, calculamos solapes parciales (donde faltaría máximo 1 persona)
-        val partialOverlaps = if (selectedParticipants.size >= 3) {
-            findPartialOverlaps(selectedParticipants, dayStartMinutes, dayEndMinutes)
-                .filter { partial ->
-                    // Evitamos duplicar los que ya son solape total
-                    fullOverlaps.none { full ->
-                        partial.interval.startMinutes >= full.interval.startMinutes &&
-                        partial.interval.endMinutes <= full.interval.endMinutes
-                    }
+        val calculationTime = measureTimeMillis {
+            fullOverlaps = findNWayIntersection(selectedParticipants.map { it.freeIntervals })
+                .filter { it.durationMinutes >= 15 } // Filtramos huecos útiles (>= 15 minutos)
+                .map {
+                    SharedGap(
+                        interval = it,
+                        participantNames = allNames,
+                        totalParticipants = selectedParticipants.size,
+                        isFullOverlap = true
+                    )
                 }
-        } else {
-            emptyList()
+
+            // Si son 3 o más personas, calculamos solapes parciales (donde faltaría máximo 1 persona)
+            partialOverlaps = if (selectedParticipants.size >= 3) {
+                findPartialOverlaps(selectedParticipants, dayStartMinutes, dayEndMinutes)
+                    .filter { partial ->
+                        // Evitamos duplicar los que ya son solape total
+                        fullOverlaps.none { full ->
+                            partial.interval.startMinutes >= full.interval.startMinutes &&
+                            partial.interval.endMinutes <= full.interval.endMinutes
+                        }
+                    }
+            } else {
+                emptyList()
+            }
         }
 
         ScheduleMatrixResult(

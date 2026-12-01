@@ -101,11 +101,44 @@ class CreateActivityStep1Activity : AppCompatActivity() {
             if (savedEnd != -1L) {
                 endTimeMillis = savedEnd
             }
+        } else {
+            prefillFromSuggestedGap()
         }
 
         setupDatePickers()
         setupNavigationButtons()
         restoreDisplayedDates()
+    }
+
+    private fun prefillFromSuggestedGap() {
+        val dateStr = intent.getStringExtra(EXTRA_SUGGESTED_DATE) ?: return
+        val startMin = intent.getIntExtra(EXTRA_SUGGESTED_START_MINUTES, -1)
+        val endMin = intent.getIntExtra(EXTRA_SUGGESTED_END_MINUTES, -1)
+        if (startMin < 0 || endMin <= startMin) return
+
+        val parsedDate = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateStr)
+        }.getOrNull() ?: return
+
+        val startCal = Calendar.getInstance().apply {
+            time = parsedDate
+            set(Calendar.HOUR_OF_DAY, startMin / 60)
+            set(Calendar.MINUTE, startMin % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val endCal = Calendar.getInstance().apply {
+            time = parsedDate
+            set(Calendar.HOUR_OF_DAY, endMin / 60)
+            set(Calendar.MINUTE, endMin % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        if (startCal.timeInMillis > System.currentTimeMillis()) {
+            startTimeMillis = startCal.timeInMillis
+            endTimeMillis = endCal.timeInMillis
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -296,6 +329,9 @@ class CreateActivityStep1Activity : AppCompatActivity() {
         const val EXTRA_END_TIME = "EXTRA_END_TIME"
         const val EXTRA_DESCRIPTION = "EXTRA_DESCRIPTION"
         const val EXTRA_PHOTO_PATH = "EXTRA_PHOTO_PATH"
+        const val EXTRA_SUGGESTED_DATE = "EXTRA_SUGGESTED_DATE"
+        const val EXTRA_SUGGESTED_START_MINUTES = "EXTRA_SUGGESTED_START_MINUTES"
+        const val EXTRA_SUGGESTED_END_MINUTES = "EXTRA_SUGGESTED_END_MINUTES"
 
         private const val KEY_PENDING_PHOTO = "KEY_PENDING_PHOTO"
         private const val KEY_ACTIVITY_PHOTO = "KEY_ACTIVITY_PHOTO"

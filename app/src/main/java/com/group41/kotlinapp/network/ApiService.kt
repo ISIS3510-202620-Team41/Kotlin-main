@@ -130,6 +130,18 @@ interface ApiService {
         @Query("tz") tz: String = TimeZone.getDefault().id
     ): List<FriendScheduleDto>
 
+    @POST("api/friends/requests")
+    suspend fun sendFriendRequest(@Body body: SendFriendRequestBody): FriendRequestDto
+
+    @GET("api/friends/requests/pending")
+    suspend fun pendingFriendRequests(): List<FriendRequestDto>
+
+    @PATCH("api/friends/requests/{id}")
+    suspend fun respondFriendRequest(
+        @Path("id") id: String,
+        @Body body: RespondFriendRequestBody
+    ): FriendRequestDto
+
     // ----- Cupones comerciales (CampusDeals) -----
 
     /**

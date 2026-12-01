@@ -238,3 +238,25 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_deals_validUntil` ON `deals` (`validUntil`)")
     }
 }
+
+/**
+ * Version 6 -> 7: agrega la tabla `profile_free_slots` para persistir las ventanas libres
+ * diarias mostradas en ProfileActivity sin internet.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `profile_free_slots` (
+                `userId` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `slotIndex` INTEGER NOT NULL,
+                `startIso` TEXT NOT NULL,
+                `endIso` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`userId`, `date`, `slotIndex`)
+            )
+            """.trimIndent()
+        )
+    }
+}

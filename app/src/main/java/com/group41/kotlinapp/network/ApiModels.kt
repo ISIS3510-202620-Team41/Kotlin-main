@@ -5,6 +5,14 @@ data class SyncResult(val imported: Int, val skippedEvents: Int, val calendars: 
 data class FreeSlotDto(val start: String, val end: String)
 data class GapsResponse(val date: String, val timezone: String, val free: List<FreeSlotDto>)
 data class FriendScheduleDto(val friend: UserDto, val free: List<FreeSlotDto>)
+data class SendFriendRequestBody(val addresseeEmail: String)
+data class RespondFriendRequestBody(val accept: Boolean)
+data class FriendRequestDto(
+    val id: String,
+    val status: String,
+    val user: UserDto,
+    val createdAt: String?
+)
 data class LoginRequest(val email: String, val password: String)
 data class RegisterRequest(val email: String, val password: String, val name: String)
 data class RefreshRequest(val refreshToken: String)

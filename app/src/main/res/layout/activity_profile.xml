@@ -334,6 +334,23 @@
                 app:layout_constraintBottom_toBottomOf="@id/tv_schedule_title"
                 app:layout_constraintEnd_toEndOf="parent" />
 
+            <TextView
+                android:id="@+id/tv_profile_offline_banner"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:layout_marginStart="20dp"
+                android:layout_marginEnd="20dp"
+                android:background="#FFF3CD"
+                android:padding="12dp"
+                android:text="Modo offline en Perfil: mostrando datos y ventanas libres guardadas localmente."
+                android:textColor="#856404"
+                android:textSize="13sp"
+                android:visibility="gone"
+                app:layout_constraintTop_toBottomOf="@id/tv_schedule_title"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
+
             <!-- Conectar / re-sincronizar Google Calendar -->
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:id="@+id/card_google_calendar"
@@ -346,7 +363,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:padding="14dp"
-                app:layout_constraintTop_toBottomOf="@id/tv_schedule_title"
+                app:layout_constraintTop_toBottomOf="@id/tv_profile_offline_banner"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toEndOf="parent">
 
@@ -726,6 +743,23 @@
                     app:layout_constraintEnd_toEndOf="parent" />
 
             </androidx.constraintlayout.widget.ConstraintLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_save_schedule_file"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:layout_marginStart="20dp"
+                android:layout_marginEnd="20dp"
+                android:text="Guardar resumen de horario offline"
+                android:textAllCaps="false"
+                android:textColor="@color/blue"
+                app:cornerRadius="20dp"
+                app:strokeColor="@color/blue"
+                app:layout_constraintTop_toBottomOf="@id/card_free_windows"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
 

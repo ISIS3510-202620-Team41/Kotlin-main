@@ -1,6 +1,7 @@
 package com.group41.kotlinapp.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.group41.kotlinapp.analytics.Analytics
 import com.group41.kotlinapp.model.FriendAvailabilityItem
@@ -10,9 +11,12 @@ import com.group41.kotlinapp.model.SharedGap
 import com.group41.kotlinapp.model.TimeInterval
 import com.group41.kotlinapp.network.ApiClient
 import com.group41.kotlinapp.network.FreeSlotDto
+import com.group41.kotlinapp.network.FriendRequestDto
 import com.group41.kotlinapp.network.UserDto
+import com.group41.kotlinapp.network.userMessage
 import com.group41.kotlinapp.repository.ApiFriendScheduleRepository
 import com.group41.kotlinapp.repository.FriendScheduleRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,23 +34,41 @@ data class FriendScheduleUiState(
     val selectedDate: String = currentTodayString(),
     val isLoading: Boolean = false,
     val isOffline: Boolean = false,
+    val isFromLocalCache: Boolean = false,
+    val lastSyncedMillis: Long = 0L,
     val friends: List<FriendAvailabilityItem> = emptyList(),
     val matrixResult: ScheduleMatrixResult? = null,
     val errorMessage: String? = null,
-    val filterMinMinutes: Int = 0
+    val filterMinMinutes: Int = 0,
+    val pendingRequests: List<FriendRequestDto> = emptyList(),
+    val friendActionMessage: String? = null,
+    val friendActionBusy: Boolean = false
 )
 
-class FriendScheduleViewModel(
-    private val repository: FriendScheduleRepository = ApiFriendScheduleRepository()
-) : ViewModel() {
+class FriendScheduleViewModel internal constructor(
+    application: Application,
+    private val repository: FriendScheduleRepository,
+    private val onlineProvider: () -> Boolean,
+    private val currentUserIdProvider: () -> String?
+) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(FriendScheduleUiState())
+    constructor(application: Application) : this(
+        application = application,
+        repository = ApiFriendScheduleRepository(application),
+        onlineProvider = { runCatching { ApiClient.isOnline() }.getOrDefault(false) },
+        currentUserIdProvider = { runCatching { ApiClient.tokens.userId }.getOrNull() }
+    )
+
+    private val _uiState = MutableStateFlow(
+        FriendScheduleUiState(filterMinMinutes = repository.getPreferredMinMinutes())
+    )
     val uiState: StateFlow<FriendScheduleUiState> = _uiState.asStateFlow()
 
     private var hasTrackedMatrixView = false
+    private var lastObservedOnline: Boolean? = null
 
     private var myUser: UserDto = UserDto(
-        id = runCatching { ApiClient.tokens.userId }.getOrNull() ?: "current-user",
+        id = currentUserIdProvider() ?: "current-user",
         email = "",
         name = "Yo",
         bio = null,
@@ -56,6 +78,17 @@ class FriendScheduleViewModel(
 
     init {
         loadData(_uiState.value.selectedDate)
+        loadPendingRequests()
+    }
+
+    fun onConnectivityChanged(online: Boolean) {
+        val previous = lastObservedOnline
+        lastObservedOnline = online
+        _uiState.update { it.copy(isOffline = !online) }
+        if (previous == false && online) {
+            loadData(_uiState.value.selectedDate)
+            loadPendingRequests()
+        }
     }
 
     fun setDate(date: String) {
@@ -66,6 +99,7 @@ class FriendScheduleViewModel(
     }
 
     fun setMinDurationFilter(minMinutes: Int) {
+        repository.savePreferredMinMinutes(minMinutes)
         _uiState.update { it.copy(filterMinMinutes = minMinutes) }
     }
 
@@ -91,16 +125,23 @@ class FriendScheduleViewModel(
         recalculateMatrix()
     }
 
+    /**
+     * Carga la matriz del día en `viewModelScope` (ligado al ciclo de vida del ViewModel).
+     * Delego red, caché LRU y disco (`filesDir`) a `Dispatchers.IO` dentro de `repository.loadDayMatrix`,
+     * y luego `recalculateMatrix` ejecuta el algoritmo de intersección $N$-way en `Dispatchers.Default`.
+     */
     fun loadData(date: String) {
-        val online = runCatching { ApiClient.isOnline() }.getOrDefault(false)
+        val online = runCatching { onlineProvider() }.getOrDefault(false)
+        val userKey = currentUserIdProvider()?.takeIf { it.isNotBlank() } ?: "default"
         _uiState.update { it.copy(isLoading = true, isOffline = !online, errorMessage = null) }
+
         viewModelScope.launch {
             try {
-                // Consultas concurrentes de mis huecos y los horarios de mis amigos
-                mySlots = repository.getMyFreeSlots(date)
-                val friendSchedules = repository.getFriendSchedules(date)
+                val result = repository.loadDayMatrix(userKey, date, online)
+                mySlots = result.mySlots
 
-                val friendItems = friendSchedules.map { dto ->
+                val previousSelection = _uiState.value.friends.associate { it.user.id to it.isSelected }
+                val friendItems = result.friendSchedules.map { dto ->
                     val parsedIntervals = dto.free.map { slot ->
                         TimeInterval(
                             startMinutes = TimeInterval.parseIsoToMinutes(slot.start),
@@ -112,7 +153,7 @@ class FriendScheduleViewModel(
                         user = dto.friend,
                         isCurrentUser = false,
                         freeIntervals = parsedIntervals,
-                        isSelected = true
+                        isSelected = previousSelection[dto.friend.id] ?: true
                     )
                 }
 
@@ -126,25 +167,115 @@ class FriendScheduleViewModel(
                     }
                 }
 
+                val noLocalDataForDate = !online && friendItems.isEmpty() && mySlots.isEmpty()
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isOffline = !online,
-                        friends = friendItems
+                        isFromLocalCache = result.fromLocalCache,
+                        lastSyncedMillis = result.cachedAtMillis,
+                        friends = friendItems,
+                        errorMessage = if (noLocalDataForDate) {
+                            "No hay horarios guardados localmente para esta fecha sin conexión."
+                        } else {
+                            null
+                        }
                     )
                 }
                 recalculateMatrix()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isOffline = !online,
-                        errorMessage = "No se pudieron actualizar los horarios (usando datos locales)"
+                        errorMessage = if (online) e.userMessage() else "No hay datos guardados para esta fecha."
                     )
                 }
                 recalculateMatrix()
             }
         }
+    }
+
+    fun loadPendingRequests() {
+        val online = runCatching { onlineProvider() }.getOrDefault(false)
+        if (!online) return
+        viewModelScope.launch {
+            runCatching { repository.getPendingFriendRequests() }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(pendingRequests = list) }
+                }
+        }
+    }
+
+    fun sendFriendRequest(email: String) {
+        val clean = email.trim()
+        if (clean.isEmpty()) {
+            _uiState.update { it.copy(friendActionMessage = "Escribe el correo de tu amigo") }
+            return
+        }
+        val online = runCatching { onlineProvider() }.getOrDefault(false)
+        if (!online) {
+            _uiState.update {
+                it.copy(friendActionMessage = "Sin conexión: conéctate a internet para enviar solicitudes de amistad")
+            }
+            return
+        }
+        _uiState.update { it.copy(friendActionBusy = true, friendActionMessage = null) }
+        viewModelScope.launch {
+            try {
+                repository.sendFriendRequest(clean)
+                _uiState.update {
+                    it.copy(
+                        friendActionBusy = false,
+                        friendActionMessage = "Solicitud enviada a $clean"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(friendActionBusy = false, friendActionMessage = e.userMessage())
+                }
+            }
+        }
+    }
+
+    fun respondFriendRequest(requestId: String, accept: Boolean) {
+        val online = runCatching { onlineProvider() }.getOrDefault(false)
+        if (!online) {
+            _uiState.update {
+                it.copy(friendActionMessage = "Sin conexión: conéctate para responder solicitudes")
+            }
+            return
+        }
+        _uiState.update { it.copy(friendActionBusy = true, friendActionMessage = null) }
+        viewModelScope.launch {
+            try {
+                repository.respondFriendRequest(requestId, accept)
+                _uiState.update { state ->
+                    state.copy(
+                        friendActionBusy = false,
+                        pendingRequests = state.pendingRequests.filterNot { it.id == requestId },
+                        friendActionMessage = if (accept) "Solicitud aceptada" else "Solicitud rechazada"
+                    )
+                }
+                if (accept) {
+                    loadData(_uiState.value.selectedDate)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(friendActionBusy = false, friendActionMessage = e.userMessage())
+                }
+            }
+        }
+    }
+
+    fun clearFriendActionMessage() {
+        _uiState.update { it.copy(friendActionMessage = null) }
     }
 
     private fun recalculateMatrix() {
