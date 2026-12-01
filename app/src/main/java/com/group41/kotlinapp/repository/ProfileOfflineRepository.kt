@@ -19,18 +19,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Repositorio de conectividad eventual y multi-hilo para ProfileActivity (Sprint 3).
+ * Coordinates offline persistence and multi-threaded IO loading for ProfileActivity.
  *
- * ARQUITECTURA DE HILOS (Multi-Threading - Viva Voce 3):
- * - Corrutina externa en `withContext(Dispatchers.IO)` para no bloquear jamás el hilo Main.
- * - Adentro abre `coroutineScope` y lanza **múltiples corrutinas anidadas con `Dispatchers.IO`**
- *   (`launch(Dispatchers.IO)` y `async(Dispatchers.IO)`) para leer o escribir Room (SQLite) y
- *   archivos JSON privados (`filesDir`) en paralelo.
- *
- * ESTRATEGIA OFFLINE (Eventual Connectivity + Local Storage + SparseArrayCompat):
- * - Online: consulta `GET /api/schedules/me/gaps` vía `ScheduleRepository` y actualiza en paralelo
- *   Room (`profile_free_slots`), archivo JSON en `filesDir`, `SharedPreferences` y `ProfileSlotSparseCache`.
- * - Offline: lee concurrentemente desde Room y archivo local en disco sin esperar timeout de red.
+ * Uses nested Dispatchers.IO coroutines inside an outer Dispatchers.IO scope to concurrently
+ * access Room (relational DB), SharedPreferences, private local JSON files (filesDir), and
+ * the Primitive-Int SparseArrayCompat cache without sharing any Sprint 4 components.
  */
 class ProfileOfflineRepository(
     private val slotDao: ProfileFreeSlotDao,
@@ -54,12 +47,19 @@ class ProfileOfflineRepository(
         val draftBio: String?
     )
 
+    /**
+     * Loads today's free windows using nested Dispatchers.IO coroutines.
+     *
+     * If online, fetches from backend and concurrently persists into Room, private filesDir,
+     * and SharedPreferences. If offline or network fails, merges Room, local file fallback,
+     * and SharedPreferences metadata concurrently.
+     */
     suspend fun loadFreeSlotsWithNestedIo(
         userId: String,
         date: String,
         online: Boolean,
         userSnapshot: UserDto?
-    ): ProfileOfflineLoadResult = withContext(Dispatchers.IO) { // Corrutina externa en I/O
+    ): ProfileOfflineLoadResult = withContext(Dispatchers.IO) {
         if (online) {
             try {
                 val remoteSlots = scheduleRepo.freeSlots(date)
@@ -75,8 +75,7 @@ class ProfileOfflineRepository(
                     )
                 }
 
-                // Múltiples corrutinas internas usando Dispatchers.IO dentro de la corrutina externa I/O:
-                // persistimos en Room y en archivo local simultáneamente, y coroutineScope espera a ambas.
+                // Nested concurrent IO coroutines inside outer Dispatchers.IO scope
                 coroutineScope {
                     val roomJob = launch(Dispatchers.IO) {
                         slotDao.replaceForDate(userId, date, entities)
@@ -109,14 +108,13 @@ class ProfileOfflineRepository(
                     draftBio = offlinePrefs.getPendingProfileDraftBio(userId)
                 )
             } catch (e: CancellationException) {
-                // Nunca tragamos CancellationException: respeta cancelación cooperativa del lifecycleScope.
                 throw e
             } catch (_: Exception) {
-                // Si la red falla de verdad a mitad de camino, caemos al respaldo local abajo.
+                // Fall through to local sources below
             }
         }
 
-        // Modo Offline o fallo de red: leemos Room + Archivo JSON local en paralelo (corrutinas IO anidadas).
+        // Offline or network fallback: read Room + local JSON file concurrently in nested IO coroutines
         coroutineScope {
             val roomSlotsDeferred = async(Dispatchers.IO) {
                 slotDao.getSlotsForDate(userId, date).map { FreeSlotDto(it.startIso, it.endIso) }
@@ -154,6 +152,10 @@ class ProfileOfflineRepository(
         }
     }
 
+    /**
+     * Saves an offline profile edit (name & bio) locally across SharedPreferences, ProfileCache,
+     * and the private local JSON snapshot using nested Dispatchers.IO coroutines.
+     */
     suspend fun saveOfflineProfileDraft(
         context: Context,
         currentUser: UserDto,
@@ -191,7 +193,9 @@ class ProfileOfflineRepository(
         updatedUser
     }
 
-    /** Exporta explícitamente en `filesDir` un resumen JSON consultable offline desde Perfil. */
+    /**
+     * Explicitly writes the current profile + free schedule summary to an offline local file in filesDir.
+     */
     suspend fun exportLocalSummaryFile(
         user: UserDto,
         date: String,
@@ -210,7 +214,6 @@ class ProfileOfflineRepository(
         )
     }
 
-    /** Limpia el estado local del usuario saliente para aislar cuentas al cerrar sesión. */
     suspend fun clearUserOfflineState(userId: String) = withContext(Dispatchers.IO) {
         slotCache.clear()
         slotDao.deleteForUser(userId)

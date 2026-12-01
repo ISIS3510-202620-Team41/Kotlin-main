@@ -4,17 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * Almacenamiento de preferencias en SharedPreferences dedicado a las vistas Sprint 3
- * (ProfileActivity y CreateActivityStep2Activity).
+ * Dedicated SharedPreferences store for offline Profile & Activity-Creation Step 2 state.
  *
- * POR QUÉ SharedPreferences Y NO Room NI DataStore aquí (Local Storage - 5 pts):
- * - Guarda escalares pequeños y puntuales (timestamp de última sincronización de ventanas libres,
- *   última categoría elegida en Paso 2), sin relaciones entre filas (donde iría Room).
- * - Se usa `Context.MODE_PRIVATE` para restringir el XML exclusivamente a Llamalla.
- * - Se usa `.apply()` en lugar de `.commit()`: actualiza la copia en memoria al instante y escribe
- *   a disco de forma asíncrona sin bloquear el hilo Main.
- * - Archivo XML propio (`sprint3_offline_prefs`) separado de credenciales (`TokenStore`), ajustes
- *   de búsqueda (`AppSettings`) y Sprint 4 (`friend_matrix_prefs`).
+ * Uses MODE_PRIVATE with its own XML file so preferences stay isolated from session
+ * credentials, analytics queues, and Sprint 4 stores.
  */
 class Sprint3OfflinePreferences(context: Context) {
 

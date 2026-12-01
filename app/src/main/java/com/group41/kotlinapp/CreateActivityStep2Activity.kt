@@ -87,8 +87,6 @@ class CreateActivityStep2Activity : AppCompatActivity() {
     private fun observeConnectivity() {
         val banner = findViewById<TextView>(R.id.tv_step2_offline_banner)
         val connectivityObserver = ConnectivityObserver(this)
-        // repeatOnLifecycle(STARTED) suspende la recolección en background y la reanuda al volver
-        // a primer plano, evitando actualizaciones de UI cuando la Activity no es visible.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 connectivityObserver.isOnline.collect { online ->
@@ -100,7 +98,6 @@ class CreateActivityStep2Activity : AppCompatActivity() {
 
     private fun restoreDraftFromLocalStorage() {
         val currentTitle = intent.getStringExtra(CreateActivityStep1Activity.EXTRA_TITLE)?.trim()
-        // Corrutina en IO -> múltiples corrutinas anidadas en IO -> retorno explícito a Main.
         lifecycleScope.launch(Dispatchers.IO) {
             val restored = coroutineScope {
                 val fileDraftJob = async(Dispatchers.IO) { offlineFiles.readStep2Draft() }
@@ -109,8 +106,6 @@ class CreateActivityStep2Activity : AppCompatActivity() {
                 }
                 val fileDraft = fileDraftJob.await()
                 val (prefCat, prefCardId) = prefCategoryJob.await()
-                // Solo autocompleta si coincide el mismo título en progreso (o si se abrió sin título),
-                // preservando intacto el flujo normal cuando alguien empieza una actividad nueva desde Paso 1.
                 when {
                     fileDraft != null && !currentTitle.isNullOrBlank() && fileDraft.title == currentTitle ->
                         fileDraft.category to fileDraft.cardId
@@ -135,7 +130,6 @@ class CreateActivityStep2Activity : AppCompatActivity() {
 
     private fun persistDraftSelection(category: String, cardId: Int) {
         val title = intent.getStringExtra(CreateActivityStep1Activity.EXTRA_TITLE)
-        // Guardado concurrente en SharedPreferences y en archivo JSON privado sin tocar el hilo Main.
         lifecycleScope.launch(Dispatchers.IO) {
             coroutineScope {
                 val prefsJob = launch(Dispatchers.IO) {

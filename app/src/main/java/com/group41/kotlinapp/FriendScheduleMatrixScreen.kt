@@ -81,8 +81,6 @@ fun FriendScheduleMatrixScreen(
     val context = LocalContext.current
     var showAddFriendDialog by remember { mutableStateOf(false) }
 
-    // Observa conectividad reactivamente (ConnectivityObserver usa NetworkCallback, cero polling)
-    // para actualizar el banner offline al instante y re-sincronizar cuando vuelva el internet.
     val connectivityObserver = remember(context) { ConnectivityObserver(context) }
     LaunchedEffect(connectivityObserver) {
         connectivityObserver.isOnline.collect { online ->
