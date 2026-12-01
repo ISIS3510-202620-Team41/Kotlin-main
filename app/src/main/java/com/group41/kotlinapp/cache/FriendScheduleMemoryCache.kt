@@ -4,11 +4,18 @@ import com.group41.kotlinapp.network.FreeSlotDto
 import com.group41.kotlinapp.network.FriendScheduleDto
 
 /**
- * Bounded LRU in-memory cache for FriendScheduleMatrixScreen (Sprint 4).
+ * Caché en memoria RAM con política LRU acotada para `FriendScheduleMatrixScreen` (Sprint 4).
  *
- * Uses an access-ordered LinkedHashMap keyed by "<userId>:<date>" with automatic eviction
- * above MAX_ENTRIES so switching dates or revisiting Amigos renders in < 1 ms without leaking
- * data across user sessions.
+ * POR QUÉ ESTA ESTRUCTURA Y ESTOS PARÁMETROS:
+ * - Usa `LinkedHashMap` con `accessOrder = true` (evicción Least Recently Used) sobrescribiendo
+ *   el hook `removeEldestEntry(size > MAX_ENTRIES)`, igual que `LruCache`.
+ * - Capacidad inicial `(MAX_ENTRIES / 0.75f).toInt() + 1` (= 19 -> 32 buckets en potencia de 2):
+ *   evita que la tabla haga rehashing al llegar al 75% de ocupación con 14 entradas.
+ * - `MAX_ENTRIES = 14`: almacena hasta 2 semanas de horarios por usuario en RAM con lectura O(1)
+ *   (< 1 ms al cambiar de fecha o volver a entrar a Amigos) sin riesgo de OutOfMemoryError.
+ * - Clave compuesta `"$userId:$date"` para que un cambio de cuenta nunca muestre horarios ajenos.
+ * - `@Synchronized`: LinkedHashMap con `accessOrder = true` modifica punteros internos incluso en
+ *   `get()`, por lo que requiere sincronización entre `Dispatchers.IO` y `Dispatchers.Main`.
  */
 object FriendScheduleMemoryCache {
 
@@ -23,7 +30,7 @@ object FriendScheduleMemoryCache {
     private val entries = object : LinkedHashMap<String, CachedDaySchedules>(
         (MAX_ENTRIES / 0.75f).toInt() + 1,
         0.75f,
-        true
+        true // accessOrder = true: cada get() o put() mueve la fecha consultada al final (MRU)
     ) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDaySchedules>?): Boolean {
             return size > MAX_ENTRIES

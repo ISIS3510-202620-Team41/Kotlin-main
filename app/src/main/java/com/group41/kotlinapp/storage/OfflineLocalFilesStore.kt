@@ -7,10 +7,15 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Persists structured JSON snapshots in app-private storage (context.filesDir).
+ * Almacenamiento en Archivos Locales privados (`context.filesDir`) para Sprint 3 (Local Storage - 5 pts).
  *
- * Stored inside filesDir rather than cacheDir so Android does not evict user schedule
- * backups or in-progress creation drafts while the device is offline.
+ * POR QUÉ `filesDir` Y NO `cacheDir`:
+ * - Android puede vaciar `cacheDir` en cualquier momento cuando el teléfono necesita espacio,
+ *   sin avisar al usuario.
+ * - Un respaldo de horario generado explícitamente desde Perfil (`btn_save_schedule_file`) o un
+ *   borrador de creación de actividad en Paso 2 debe sobrevivir entre sesiones y en Modo Avión,
+ *   por eso se escriben archivos JSON privados dentro de `filesDir/sprint3_offline_files/`.
+ * - Se usa `applicationContext.filesDir` para no retener referencias a una Activity (evita memory leaks).
  */
 class OfflineLocalFilesStore(private val rootDir: File) {
 
@@ -32,6 +37,7 @@ class OfflineLocalFilesStore(private val rootDir: File) {
         val savedAtMillis: Long
     )
 
+    /** Escribe en disco el resumen JSON legible de perfil y ventanas libres del usuario. */
     fun writeProfileSchedule(snapshot: ScheduleFileSnapshot): File {
         rootDir.mkdirs()
         val slotsJson = JSONArray().apply {
@@ -57,6 +63,7 @@ class OfflineLocalFilesStore(private val rootDir: File) {
         return target
     }
 
+    /** Lee el respaldo JSON local de horario cuando la red o la sesión previa lo requieren offline. */
     fun readProfileSchedule(userId: String): ScheduleFileSnapshot? {
         val file = profileScheduleFile(userId)
         if (!file.exists()) return null
@@ -84,6 +91,7 @@ class OfflineLocalFilesStore(private val rootDir: File) {
         }.getOrNull()
     }
 
+    /** Persiste el borrador de categoría de Paso 2 como JSON privado en `filesDir`. */
     fun writeStep2Draft(draft: Step2DraftFile): File {
         rootDir.mkdirs()
         val payload = JSONObject().apply {
@@ -97,6 +105,7 @@ class OfflineLocalFilesStore(private val rootDir: File) {
         return target
     }
 
+    /** Recupera el último borrador guardado en archivo si el usuario vuelve a Paso 2 offline. */
     fun readStep2Draft(): Step2DraftFile? {
         val file = step2DraftFile()
         if (!file.exists()) return null
@@ -115,6 +124,7 @@ class OfflineLocalFilesStore(private val rootDir: File) {
     }
 
     private fun profileScheduleFile(userId: String): File {
+        // Sanitizamos el userId para evitar caracteres inválidos en el sistema de archivos.
         val safeId = userId.replace(Regex("[^A-Za-z0-9_-]"), "_")
         return File(rootDir, "profile_schedule_$safeId.json")
     }

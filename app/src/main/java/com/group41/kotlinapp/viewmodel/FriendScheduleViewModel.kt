@@ -125,6 +125,11 @@ class FriendScheduleViewModel internal constructor(
         recalculateMatrix()
     }
 
+    /**
+     * Carga la matriz del día en `viewModelScope` (ligado al ciclo de vida del ViewModel).
+     * Delego red, caché LRU y disco (`filesDir`) a `Dispatchers.IO` dentro de `repository.loadDayMatrix`,
+     * y luego `recalculateMatrix` ejecuta el algoritmo de intersección $N$-way en `Dispatchers.Default`.
+     */
     fun loadData(date: String) {
         val online = runCatching { onlineProvider() }.getOrDefault(false)
         val userKey = currentUserIdProvider()?.takeIf { it.isNotBlank() } ?: "default"

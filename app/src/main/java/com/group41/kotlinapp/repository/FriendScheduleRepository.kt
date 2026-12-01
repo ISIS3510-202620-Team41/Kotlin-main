@@ -20,9 +20,12 @@ import kotlinx.coroutines.withContext
 /**
  * Repositorio de Horarios de Amigos y Disponibilidad Compartida (Sprint 4).
  *
- * Implementa caché LRU acotada en RAM ([FriendScheduleMemoryCache]), almacenamiento local
- * en disco ([FriendScheduleLocalStore]) y conectividad eventual para que la matriz de
- * horarios sobreviva al modo avión incluso tras cerrar y volver a abrir la aplicación.
+ * ESTRATEGIA DE 3 NIVELES (Red -> LRU RAM -> Almacenamiento Local):
+ * 1. Online: lanza `api.myGaps(date)` y `api.friendSchedules(date)` en paralelo usando `async`
+ *    sobre `Dispatchers.IO`, reduciendo la latencia a la petición más lenta y no a la suma de ambas.
+ *    Luego hidrata `FriendScheduleMemoryCache` (RAM) y `FriendScheduleLocalStore` (`filesDir`).
+ * 2. Offline / fallo de red: consulta primero la caché LRU en RAM (`< 1 ms`) y, si la app se cerró
+ *    y reabrió en Modo Avión, rehidrata desde el archivo JSON en `filesDir` sin mostrar pantallas vacías.
  */
 interface FriendScheduleRepository {
     data class DayMatrixFetchResult(

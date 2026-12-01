@@ -383,6 +383,8 @@ class ProfileActivity : AppCompatActivity() {
             return
         }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        // loadFreeSlotsWithNestedIo corre en Dispatchers.IO con corrutinas IO anidadas (Room + File);
+        // al regresar se entra explícitamente a withContext(Dispatchers.Main) para actualizar la UI.
         lifecycleScope.launch {
             val result = offlineRepository.loadFreeSlotsWithNestedIo(
                 userId = userId,
@@ -391,6 +393,8 @@ class ProfileActivity : AppCompatActivity() {
                 userSnapshot = viewModel.state.value.user ?: shownUser
             )
             withContext(Dispatchers.Main) {
+                // Solo reemplazamos las ventanas mostradas si existen franjas recuperadas, evitando
+                // limpiar datos que ScheduleViewModel ya tuviera en pantalla.
                 if (result.slots.isNotEmpty()) {
                     showFreeSlots(result.slots)
                 }
@@ -420,6 +424,7 @@ class ProfileActivity : AppCompatActivity() {
             return
         }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        // Escribe el archivo JSON en filesDir usando Dispatchers.IO y notifica al usuario en Main.
         lifecycleScope.launch {
             val savedFile = offlineRepository.exportLocalSummaryFile(
                 user = user,

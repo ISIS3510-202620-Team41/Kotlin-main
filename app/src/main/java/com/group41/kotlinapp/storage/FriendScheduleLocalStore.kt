@@ -10,11 +10,17 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Dedicated local persistence for FriendScheduleMatrixScreen (Sprint 4).
+ * Persistencia local dedicada para `FriendScheduleMatrixScreen` (Sprint 4).
  *
- * Combines private JSON files under filesDir/friend_schedule_matrix/ (survives process death
- * and airplane mode) with dedicated SharedPreferences ("friend_matrix_prefs") for user filter
- * preferences and sync metadata.
+ * POR QUÉ DOS MECANISMOS AQUÍ (Local Storage Sprint 4):
+ * 1. Archivos JSON privados en `filesDir/friend_schedule_matrix/`: guardan por usuario y fecha
+ *    los intervalos propios y de cada amigo. Al estar en `filesDir` (y no en RAM ni en `cacheDir`),
+ *    la matriz sobrevive cuando el usuario cierra por completo la app y la reabre en Modo Avión.
+ * 2. SharedPreferences propio (`"friend_matrix_prefs"`, `MODE_PRIVATE`): guarda el último filtro
+ *    de duración mínima elegido por el usuario y la hora exacta de última sincronización por fecha
+ *    para mostrarla en el banner offline sin tener que leer archivos JSON completos al iniciar.
+ *
+ * Totalmente independiente de las tablas/archivos de Sprint 3 y de otros compañeros.
  */
 class FriendScheduleLocalStore(
     private val storageDir: File,
