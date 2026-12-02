@@ -391,7 +391,7 @@ class ProfileActivity : AppCompatActivity() {
                 userSnapshot = viewModel.state.value.user ?: shownUser
             )
             withContext(Dispatchers.Main) {
-                if (result.slots.isNotEmpty()) {
+                if (result.slots.isNotEmpty() || online || result.lastSyncedMillis > 0L) {
                     showFreeSlots(result.slots)
                 }
                 if (!online) {
@@ -421,13 +421,18 @@ class ProfileActivity : AppCompatActivity() {
         }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         lifecycleScope.launch {
-            val savedFile = offlineRepository.exportLocalSummaryFile(
+            val exported = offlineRepository.exportLocalSummaryFile(
                 user = user,
                 date = today,
                 slots = latestDisplayedSlots
             )
             withContext(Dispatchers.Main) {
-                toast("Resumen guardado en ${savedFile.name}")
+                val message = if (exported.downloadsFileName != null) {
+                    "Guardado en Descargas: ${exported.downloadsFileName}"
+                } else {
+                    "Resumen guardado en ${exported.internalFile.name}"
+                }
+                toast(message)
             }
         }
     }
