@@ -417,10 +417,10 @@ class ActivityRepository(
         // Si alguna actividad cacheada ya no esta en el disco (se borro entre las dos
         // busquedas), el resultado tendria menos elementos de los guardados. En ese caso se
         // descarta el cache y se recalcula, en vez de mostrar una lista incompleta.
-        NearbySearchCache.get(userLat, userLon, radiusKm)?.let { cachedIds ->
+         NearbySearchCache.get(userLat, userLon, radiusKm)?.let { cachedIds ->
             val byId = stored.associateBy { it.id }
             val reusable = cachedIds.mapNotNull { byId[it] }
-            if (reusable.size == cachedIds.size) {
+             if (reusable.size == cachedIds.size) {
                 // elapsedMillis a 0 porque no se calculo nada. Es la prueba visible del
                 // acierto del cache: la pantalla muestra "0 ms" en la segunda busqueda.
                 return LocalNearbyResult(reusable, elapsedMillis = 0)

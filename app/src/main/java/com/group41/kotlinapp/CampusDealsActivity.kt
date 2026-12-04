@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.group41.kotlinapp.analytics.Analytics
 import com.group41.kotlinapp.analytics.BreakState
+import com.group41.kotlinapp.connectivity.OfflineNotice
+import com.group41.kotlinapp.connectivity.rememberIsOnline
 import com.group41.kotlinapp.data.local.entity.DealEntity
 import com.group41.kotlinapp.repository.CatalogSource
 import com.group41.kotlinapp.ui.theme.KotlinAppTheme
@@ -81,6 +83,10 @@ private fun CampusDealsScreen(
 ) {
     val state by viewModel.state.collectAsState()
 
+    // El estado real de la red, no el resultado de la ultima peticion. Si el usuario abre
+    // la pantalla con wifi y lo apaga sin salir, esto cambia solo y el aviso aparece.
+    val isOnline = rememberIsOnline()
+
     // Se carga una sola vez al entrar. Al rotar la pantalla el ViewModel sobrevive, asi
     // que no se vuelve a pedir el catalogo ni el horario.
     LaunchedEffect(Unit) { viewModel.load() }
@@ -116,12 +122,22 @@ private fun CampusDealsScreen(
 
         BreakBanner(state.breakState)
 
-        // El aviso de datos locales va en ambar y no en rojo: no es un fallo. El catalogo
-        // funciono, solo que con lo que habia guardado en el telefono.
-        if (state.fromLocalData && state.deals.isNotEmpty()) {
+        // Los dos avisos de abajo parecen el mismo y no lo son, por eso van excluyentes:
+        //
+        // - Sin internet: el telefono no tiene red. Se sabe al instante y se actualiza
+        //   solo si el wifi se cae con la pantalla abierta.
+        // - `fromLocalData` teniendo internet: hay red pero el servidor no contesto. Es
+        //   un caso distinto y mas raro, y decirle "sin conexion" a alguien que tiene
+        //   wifi lo mandaria a revisar su router en vez de a reintentar.
+        if (!isOnline) {
+            OfflineNotice(
+                "Sin internet. Estos son los cupones que ya tenias guardados y los puedes " +
+                    "redimir igual: el codigo te llega apenas vuelva la conexion."
+            )
+        } else if (state.fromLocalData && state.deals.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Sin conexion: catalogo guardado en tu telefono.",
+                text = "No se pudo contactar al servidor: catalogo guardado en tu telefono.",
                 color = Color(0xFFB26A00),
                 fontSize = 13.sp
             )

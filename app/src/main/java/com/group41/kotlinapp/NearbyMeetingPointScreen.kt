@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.group41.kotlinapp.connectivity.OfflineNotice
+import com.group41.kotlinapp.connectivity.rememberIsOnline
 import com.group41.kotlinapp.model.Activity
 import com.group41.kotlinapp.ui.theme.LlamallaBlack
 import com.group41.kotlinapp.ui.theme.LlamallaBlue
@@ -53,6 +55,10 @@ fun NearbyMeetingPointScreen(
     // collectAsState hace que Compose vuelva a dibujar la pantalla sola cada vez que el
     // ViewModel publica un estado nuevo. No hay que avisarle a mano.
     val state by viewModel.state.collectAsState()
+
+    // Se consulta aunque la busqueda ya funcione sin red: el GPS y la base local no
+    // dependen del servidor, pero el usuario no tiene como saberlo si nadie se lo dice.
+    val isOnline = rememberIsOnline()
 
     var radiusText by remember { mutableStateOf("1.0") }
     val radiusKm = radiusText.toDoubleOrNull()
@@ -181,13 +187,24 @@ fun NearbyMeetingPointScreen(
                 )
             }
 
+            // Igual que en cupones, los dos avisos son excluyentes y dicen cosas
+            // distintas: arriba "no tienes red", abajo "tienes red pero el servidor no
+            // contesto". Confundirlos mandaria al usuario a revisar el wifi sin motivo.
+            if (!isOnline) {
+                OfflineNotice(
+                    "Sin internet. La busqueda sigue funcionando: usa el GPS del telefono y " +
+                        "las actividades que ya tenias descargadas, asi que puede faltar " +
+                        "alguna creada hace poco."
+                )
+            }
+
             // El aviso de datos guardados va en ambar y no en rojo: no es un fallo, es
             // informacion. La busqueda funciono, solo que con lo que habia en el telefono.
-            if (state.fromLocalData && state.activities.isNotEmpty()) {
+            if (isOnline && state.fromLocalData && state.activities.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = buildString {
-                        append("Sin conexion: resultados calculados con lo guardado en tu telefono")
+                        append("No se pudo contactar al servidor: resultados calculados con lo guardado en tu telefono")
                         // El tiempo se muestra porque es la prueba de que el filtrado corre
                         // fuera del hilo de la pantalla y aun asi termina al instante.
                         state.elapsedMillis?.let { append(" (${it} ms)") }
