@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.group41.kotlinapp.connectivity.OfflineNotice
+import com.group41.kotlinapp.connectivity.rememberIsOnline
 import com.group41.kotlinapp.model.PendingAction
 import com.group41.kotlinapp.network.ApiClient
 import com.group41.kotlinapp.repository.PendingActionRepository
@@ -73,6 +75,10 @@ private fun PendingActionsScreen(
 ) {
     var pending by remember { mutableStateOf<List<PendingAction>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+
+    // Esta pantalla es la unica que no pierde nada por estar sin internet: lee la cola de
+    // la base local. El aviso esta para explicar por que la cola no se vacia sola.
+    val isOnline = rememberIsOnline()
     // Se usa para releer la lista despues de pedir un reintento.
     var reloadKey by remember { mutableStateOf(0) }
 
@@ -101,6 +107,17 @@ private fun PendingActionsScreen(
             fontSize = 13.sp,
             color = Color.Gray
         )
+
+        // El boton de reintentar se deja activo a proposito aunque no haya red: lo que
+        // hace es programar el trabajo de sincronizacion, que WorkManager retiene hasta
+        // que vuelva la conexion. Desactivarlo le quitaria al usuario la unica accion
+        // util que tiene aqui.
+        if (!isOnline) {
+            OfflineNotice(
+                "Sin internet. La lista se lee de tu telefono, asi que la ves completa. " +
+                    "Se enviara sola en cuanto vuelva la conexion, sin que tengas que abrir nada."
+            )
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 

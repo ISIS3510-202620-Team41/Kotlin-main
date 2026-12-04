@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.group41.kotlinapp.cache.CacheRegistry
+import com.group41.kotlinapp.connectivity.OfflineNotice
+import com.group41.kotlinapp.connectivity.rememberIsOnline
 import com.group41.kotlinapp.network.ApiClient
 import com.group41.kotlinapp.storage.AppSettings
 import com.group41.kotlinapp.storage.DataExporter
@@ -109,6 +111,12 @@ private fun SettingsScreen(
     // flujo al que suscribirse.
     var cacheStats by remember { mutableStateOf(CacheRegistry.snapshots()) }
 
+    // Aqui nada depende del servidor: las preferencias viven en SharedPreferences y la
+    // exportacion escribe un archivo en el telefono. El aviso existe para decir justo
+    // eso, porque el usuario que acaba de quedarse sin señal llega esperando que algo
+    // falle.
+    val isOnline = rememberIsOnline()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -119,6 +127,13 @@ private fun SettingsScreen(
             fontSize = 22.sp,
             style = MaterialTheme.typography.titleLarge
         )
+
+        if (!isOnline) {
+            OfflineNotice(
+                "Sin internet, pero aqui no hace falta: tus ajustes se guardan en el " +
+                    "telefono y la exportacion de datos tambien. Todo funciona igual."
+            )
+        }
 
         Spacer(modifier = Modifier.height(20.dp))
 
